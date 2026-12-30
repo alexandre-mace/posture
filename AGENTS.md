@@ -14,7 +14,7 @@ l'outil, l'app autonome (`Sources/Posture/main.swift`) l'affiche seule, et l'app
   faut la réenregistrer.
 - **Les seuils** (`Deviation.issue`) sont des points de départ, pas des valeurs éprouvées. Le journal
   donne chaque écart et la durée d'allumage de la caméra :
-  `log stream --level info --predicate 'subsystem == "local.posture"'`.
+  `/usr/bin/log stream --level info --predicate 'subsystem == "local.posture"'`.
 - **La pause** : écran verrouillé, clavier et souris inactifs depuis 3 minutes, ou caméra déjà prise
   par une autre app. AVFoundation ne le dit pas, d'où CoreMediaIO (`CameraUsage`).
 - **Cadre centré** (Center Stage) recadre sur le visage, et la tête ne descendrait jamais : il est
