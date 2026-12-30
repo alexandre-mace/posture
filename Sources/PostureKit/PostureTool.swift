@@ -21,6 +21,9 @@ public final class PostureTool: NSObject {
 
     /// Appelé quand l'outil est activé ou coupé, et quand la posture change.
     public var onChange: (() -> Void)?
+    /// La caméra réglée par l'app qui accueille l'outil. Quand elle est fournie, l'outil n'affiche
+    /// plus son propre choix : deux réglages de caméra dans un même menu se confondent.
+    public var hostCameraID: (() -> String?)?
     private let camera = SnapshotCamera()
     private let alert = AlertPanel()
     private var watch = SlouchWatch()
@@ -192,11 +195,19 @@ public final class PostureTool: NSObject {
         ).devices.filter { !$0.isSuspended }
     }
 
-    /// La caméra choisie, sinon celle du Mac, sinon une webcam. L'iPhone n'est jamais pris d'office :
-    /// il se réveillerait toutes les 30 s.
+    /// La caméra choisie, sinon celle du Mac, sinon une webcam. L'iPhone n'est jamais pris d'office,
+    /// même réglé dans l'app hôte : il se réveillerait toutes les 30 s.
     private func selectedCamera() -> AVCaptureDevice? {
         let all = cameras()
-        return all.first { $0.uniqueID == defaults.string(forKey: "cameraID") }
+        let chosen: AVCaptureDevice?
+        if let hostCameraID {
+            let id = hostCameraID()
+            chosen = all.first { $0.uniqueID == id && !$0.isContinuityCamera }
+        } else {
+            let id = defaults.string(forKey: "cameraID")
+            chosen = all.first { $0.uniqueID == id }
+        }
+        return chosen
             ?? all.first { $0.deviceType == .builtInWideAngleCamera }
             // macOS range aussi l'iPhone dans les caméras externes.
             ?? all.first { $0.deviceType == .external && !$0.isContinuityCamera }
@@ -232,14 +243,15 @@ public final class PostureTool: NSObject {
         return [toggle] + settingsItems()
     }
 
-    /// La posture de référence, et le choix de la caméra dès qu'il y en a plusieurs.
+    /// La posture de référence, et le choix de la caméra dès qu'il y en a plusieurs, sauf si l'app
+    /// hôte s'en charge.
     public func settingsItems() -> [NSMenuItem] {
         let reference = item("Réenregistrer ma bonne posture", #selector(calibrateClicked))
         reference.image = NSImage(systemSymbolName: "figure.seated.side.right", accessibilityDescription: nil)
         reference.isHidden = !enabled
         var items = [reference]
         let all = cameras()
-        if all.count > 1 {
+        if hostCameraID == nil, all.count > 1 {
             let current = selectedCamera()?.uniqueID
             let choice = NSMenuItem(title: "Caméra de la posture", action: nil, keyEquivalent: "")
             choice.image = NSImage(systemSymbolName: "camera", accessibilityDescription: nil)
@@ -271,6 +283,11 @@ public final class PostureTool: NSObject {
 
     @objc private func cameraChosen(_ sender: NSMenuItem) {
         defaults.set(sender.representedObject as? String, forKey: "cameraID")
+        cameraChanged()
+    }
+
+    /// Vérifie tout de suite avec la nouvelle caméra, et y enregistre la posture si c'est la première fois.
+    public func cameraChanged() {
         guard enabled, status != .calibrating else { return }
         watch.reset()
         status = .waiting

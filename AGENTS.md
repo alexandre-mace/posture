@@ -21,6 +21,8 @@ l'outil, l'app autonome (`Sources/Posture/main.swift`) l'affiche seule, et l'app
   coupé le temps de la capture, puis remis comme il était.
 - **L'iPhone** se présente comme une caméra externe (`isContinuityCamera` le distingue). Il n'est
   jamais pris d'office : il se réveillerait toutes les 30 s.
+- **Dans Tray**, la caméra est celle réglée pour Mirror (`hostCameraID`) ; le choix propre à
+  Posture ne sert que dans l'app autonome.
 - **Rien n'est enregistré** : les images restent en mémoire, seules les mesures de référence vont
   dans les préférences.
 - **Tester** : `swift test` couvre le jugement et le déclenchement de l'alerte, sans caméra.
