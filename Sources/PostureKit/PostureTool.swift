@@ -203,7 +203,8 @@ public final class PostureTool: NSObject {
     private func calibrate() {
         timer?.invalidate()
         status = .calibrating
-        alert.show(title: "Tiens-toi bien droit", message: "Regarde l'écran, ta posture est enregistrée dans 4 s.", duration: 4)
+        alert.show(title: "Tiens-toi bien droit", message: "Regarde ici : ta posture est enregistrée dans 4 s.",
+                   duration: 5, centered: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.recordBaseline() }
     }
 

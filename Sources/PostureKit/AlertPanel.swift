@@ -7,7 +7,8 @@ final class AlertPanel {
     private var panel: NSPanel?
     private var hideTimer: Timer?
 
-    func show(title: String, message: String, duration: TimeInterval = 6) {
+    /// `centered` pour l'enregistrement de la référence : en haut de l'écran, le bandeau ferait lever la tête.
+    func show(title: String, message: String, duration: TimeInterval = 6, centered: Bool = false) {
         hide()
         let content = AlertView(title: title, message: message) { [weak self] in self?.hide() }
         content.layoutSubtreeIfNeeded()
@@ -22,7 +23,8 @@ final class AlertPanel {
         panel.hasShadow = true
         panel.isReleasedWhenClosed = false
         if let area = NSScreen.main?.visibleFrame {
-            panel.setFrameOrigin(NSPoint(x: area.midX - size.width / 2, y: area.maxY - size.height - 12))
+            let y = centered ? area.midY - size.height / 2 : area.maxY - size.height - 12
+            panel.setFrameOrigin(NSPoint(x: area.midX - size.width / 2, y: y))
         }
         panel.alphaValue = 0
         panel.orderFrontRegardless()
