@@ -42,4 +42,21 @@ final class JudgementTests: XCTestCase {
         let hidden = Reading(faceY: 0.6, faceHeight: 0.3, neck: nil)
         XCTAssertNil(Reading.median([baseline, hidden, hidden])?.neck)
     }
+
+    func testPluggingTheStudioDisplayTurnsTheWatchOnAndUnpluggingTurnsItOff() {
+        XCTAssertEqual(DisplayRule.change(connected: true, known: false), true)
+        XCTAssertEqual(DisplayRule.change(connected: false, known: true), false)
+        XCTAssertEqual(DisplayRule.change(connected: false, known: nil), false)
+    }
+
+    func testAManualChoiceHoldsWhileTheDisplayStaysAsItIs() {
+        XCTAssertNil(DisplayRule.change(connected: true, known: true))
+        XCTAssertNil(DisplayRule.change(connected: false, known: false))
+    }
+
+    func testOnlyTheStudioDisplayCounts() {
+        XCTAssertTrue(DisplayRule.isStudioDisplay("Studio Display (2)"))
+        XCTAssertFalse(DisplayRule.isStudioDisplay("Built-in Retina Display"))
+        XCTAssertFalse(DisplayRule.isStudioDisplay("DELL U2720Q"))
+    }
 }

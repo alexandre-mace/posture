@@ -38,6 +38,7 @@ public final class PostureTool: NSObject {
     private let camera = SnapshotCamera()
     private let headphones = HeadphoneMotion()
     private let alert = AlertPanel()
+    private let display = StudioDisplay()
     /// La fréquence réglée dans le menu.
     private var delay = PostureTool.retryDelay
     private var timer: Timer?
@@ -45,10 +46,16 @@ public final class PostureTool: NSObject {
     /// Le domaine de l'app autonome, pour que les réglages soient les mêmes dans les deux apps.
     private let defaults = UserDefaults(suiteName: "local.posture") ?? .standard
 
-    /// Coupé par défaut : la caméra ne s'allume que si on l'a demandé.
+    /// Suit le branchement du Studio Display ; l'interrupteur vaut jusqu'au branchement suivant.
     public private(set) var enabled: Bool {
         get { defaults.bool(forKey: "enabled") }
         set { defaults.set(newValue, forKey: "enabled") }
+    }
+
+    /// Le dernier état vu du Studio Display, gardé d'un lancement à l'autre.
+    private var knownDisplay: Bool? {
+        get { defaults.object(forKey: "studioDisplay") as? Bool }
+        set { defaults.set(newValue, forKey: "studioDisplay") }
     }
 
     /// La source choisie. Avec les AirPods, la caméra prend le relais quand ils ne sont pas portés.
@@ -72,14 +79,27 @@ public final class PostureTool: NSObject {
     }
 
     public func start() {
-        if enabled { schedule(after: 2) }
+        display.onSettled = { [weak self] in self?.displaySettled($0) }
+        display.start()
+        // Après le premier état de l'écran, qui peut couper la surveillance.
+        if enabled { schedule(after: 5) }
     }
 
-    public func toggle() {
-        enabled.toggle()
+    private func displaySettled(_ connected: Bool) {
+        guard let on = DisplayRule.change(connected: connected, known: knownDisplay) else { return }
+        knownDisplay = connected
+        log.notice("Studio Display \(connected ? "branché" : "débranché", privacy: .public)")
+        // Un accès refusé s'affiche dans le menu : ouvrir les Réglages à chaque branchement gênerait.
+        if on != enabled { setEnabled(on, opensSettings: false) }
+    }
+
+    public func toggle() { setEnabled(!enabled, opensSettings: true) }
+
+    private func setEnabled(_ on: Bool, opensSettings: Bool) {
+        enabled = on
         status = .waiting
-        if enabled {
-            requestAccess { [weak self] in self?.check() }
+        if on {
+            requestAccess(opensSettings: opensSettings) { [weak self] in self?.check() }
         } else {
             timer?.invalidate()
             alert.hide()
@@ -88,7 +108,9 @@ public final class PostureTool: NSObject {
     }
 
     public var subtitle: String {
-        guard enabled else { return "Prévenir quand je m'affaisse" }
+        guard enabled else {
+            return StudioDisplay.connected ? "Prévenir quand je m'affaisse" : "S'active avec le Studio Display"
+        }
         return switch status {
         case .waiting: "Première vérification…"
         case .calibrating: "Enregistrement de ta posture…"
@@ -290,7 +312,7 @@ public final class PostureTool: NSObject {
             ?? all.first { $0.deviceType == .external && !$0.isContinuityCamera }
     }
 
-    private func requestAccess(then action: @escaping () -> Void) {
+    private func requestAccess(opensSettings: Bool = true, then action: @escaping () -> Void) {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { _ in DispatchQueue.main.async(execute: action) }
@@ -298,7 +320,8 @@ public final class PostureTool: NSObject {
             action()
         default:
             status = .denied
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
+            if opensSettings,
+               let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
                 NSWorkspace.shared.open(url)
             }
             schedule(after: Self.retryDelay)
