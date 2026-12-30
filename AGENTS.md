@@ -34,7 +34,7 @@ l'outil, l'app autonome (`Sources/Posture/main.swift`) l'affiche seule, et l'app
   Posture ne sert que dans l'app autonome.
 - **Rien n'est enregistré** : les images restent en mémoire, seules les mesures de référence vont
   dans les préférences.
-- **Tester** : `swift test` couvre le jugement et le déclenchement de l'alerte, sans caméra.
+- **Tester** : `swift test` couvre le jugement et la règle de branchement du Studio Display, sans caméra ni écran.
 - **Construire** : `./build-app.sh` (dans `build/`) ou `./build-app.sh --install`
   (copie dans `/Applications` et relance). Un changement du module se publie dans Tray en
   reconstruisant Tray.
