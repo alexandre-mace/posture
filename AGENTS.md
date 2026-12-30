@@ -6,8 +6,8 @@ l'outil, l'app autonome (`Sources/Posture/main.swift`) l'affiche seule, et l'app
 (`~/dev/alex/tray`) le regroupe avec les autres sous une seule icône.
 
 - **Le rythme** : la caméra s'allume le temps de 5 images toutes les 30 s (de 15 s à 5 min dans le menu), parce que c'est elle qui
-  consomme, pas l'analyse (4,5 ms par image sur M5 Max). Une mauvaise posture se confirme sur trois
-  mesures de suite, à 5 s d'écart, avant l'alerte, répétée chaque minute tant qu'elle dure. Coupé par défaut.
+  consomme, pas l'analyse (4,5 ms par image sur M5 Max). Chaque vérification
+  mauvaise alerte, sans confirmation ni délai entre deux alertes. Coupé par défaut.
 - **La mesure** (`PoseReader.swift`) : Vision donne la hauteur et la taille du visage, et les
   épaules quand elles sont dans le champ. `Judgement.swift` les compare à la posture de référence,
   enregistrée à la première activation, une par caméra. Changer l'angle de l'écran la fausse : il

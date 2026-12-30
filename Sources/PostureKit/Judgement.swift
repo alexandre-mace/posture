@@ -1,5 +1,4 @@
-// Le jugement, sans caméra ni interface : une mesure comparée à la posture de référence, puis la
-// suite des mesures qui décide d'une alerte.
+// Le jugement, sans caméra ni interface : une mesure comparée à la posture de référence.
 import Foundation
 
 /// Ce que la caméra voit de la posture. Les hauteurs sont en fraction de l'image, vers le haut.
@@ -70,47 +69,5 @@ struct Deviation {
         if drop > 0.35 { return .headLow }
         if let neckLoss, neckLoss > 0.25 { return .neckShort }
         return nil
-    }
-}
-
-/// La suite des mesures : une mauvaise posture se confirme sur des mesures rapprochées avant
-/// d'alerter, pour ne pas réagir à quelqu'un qui se penche pour attraper sa tasse.
-struct SlouchWatch {
-    static let normalDelay: TimeInterval = 30
-    static let confirmDelay: TimeInterval = 5
-    static let confirmations = 3
-    /// Délai minimal entre deux alertes, que la posture soit restée mauvaise ou redressée entre-temps.
-    /// À 5 min, le bandeau de 6 s passait inaperçu.
-    static let repeatDelay: TimeInterval = 60
-
-    /// La fréquence réglée dans le menu.
-    var delay = normalDelay
-    private(set) var slouching = false
-    private var streak = 0
-    private var lastAlert: Date?
-
-    /// Enregistre une mesure et dit s'il faut alerter maintenant.
-    mutating func record(_ issue: Issue?, at now: Date) -> Bool {
-        guard issue != nil else {
-            reset()
-            return false
-        }
-        streak += 1
-        guard streak >= Self.confirmations else { return false }
-        slouching = true
-        if let lastAlert, now.timeIntervalSince(lastAlert) < Self.repeatDelay { return false }
-        lastAlert = now
-        return true
-    }
-
-    mutating func reset() {
-        streak = 0
-        slouching = false
-    }
-
-    var nextDelay: TimeInterval {
-        // Affaissé, une fréquence lente laisserait l'alerte affichée bien après s'être redressé.
-        if slouching { return min(delay, Self.normalDelay) }
-        return streak > 0 ? Self.confirmDelay : delay
     }
 }

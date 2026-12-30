@@ -14,6 +14,8 @@ public final class PostureTool: NSObject {
     private static let idleLimit: TimeInterval = 180
     private static let frames = 5
     private static let calibrationFrames = 15
+    /// Quand la vérification n'a pas pu se faire (pause, caméra absente), quelle que soit la fréquence.
+    private static let retryDelay: TimeInterval = 30
     private static let delays: [(seconds: TimeInterval, title: String)] = [
         (15, "Toutes les 15 secondes"), (30, "Toutes les 30 secondes"), (60, "Toutes les minutes"),
         (120, "Toutes les 2 minutes"), (300, "Toutes les 5 minutes"),
@@ -30,7 +32,8 @@ public final class PostureTool: NSObject {
     public var hostCameraID: (() -> String?)?
     private let camera = SnapshotCamera()
     private let alert = AlertPanel()
-    private var watch = SlouchWatch()
+    /// La fréquence réglée dans le menu.
+    private var delay = PostureTool.retryDelay
     private var timer: Timer?
     private var status = Status.waiting { didSet { if status != oldValue { onChange?() } } }
     /// Le domaine de l'app autonome, pour que les réglages soient les mêmes dans les deux apps.
@@ -42,13 +45,16 @@ public final class PostureTool: NSObject {
         set { defaults.set(newValue, forKey: "enabled") }
     }
 
-    /// Vrai quand la mauvaise posture est confirmée.
-    public var slouching: Bool { enabled && watch.slouching }
+    /// Vrai quand la dernière vérification a vu une mauvaise posture.
+    public var slouching: Bool {
+        if case .bad = status { return enabled }
+        return false
+    }
 
     public override init() {
         super.init()
         let saved = defaults.double(forKey: "delay")
-        if Self.delays.contains(where: { $0.seconds == saved }) { watch.delay = saved }
+        if Self.delays.contains(where: { $0.seconds == saved }) { delay = saved }
     }
 
     public func start() {
@@ -57,7 +63,6 @@ public final class PostureTool: NSObject {
 
     public func toggle() {
         enabled.toggle()
-        watch.reset()
         status = .waiting
         if enabled {
             requestAccess { [weak self] in self?.check() }
@@ -99,29 +104,27 @@ public final class PostureTool: NSObject {
         guard enabled, !camera.isCapturing, status != .calibrating else { return }
         guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
             status = .denied
-            return schedule(after: SlouchWatch.normalDelay)
+            return schedule(after: Self.retryDelay)
         }
         guard let device = selectedCamera() else {
             status = .noCamera
-            return schedule(after: SlouchWatch.normalDelay)
+            return schedule(after: Self.retryDelay)
         }
         if let reason = pauseReason(device) {
-            watch.reset()
             status = .paused(reason)
-            return schedule(after: SlouchWatch.normalDelay)
+            return schedule(after: Self.retryDelay)
         }
         guard let baseline = baseline(for: device) else { return calibrate() }
 
         camera.capture(device, frames: Self.frames) { [weak self] readings in
             guard let self, self.enabled, self.status != .calibrating else { return }
             self.judge(Reading.median(readings), baseline)
-            self.schedule(after: self.watch.nextDelay)
+            self.schedule(after: self.delay)
         }
     }
 
     private func judge(_ reading: Reading?, _ baseline: Reading) {
         guard let reading else {
-            watch.reset()
             status = .absent
             return
         }
@@ -132,9 +135,8 @@ public final class PostureTool: NSObject {
             cou \(deviation.neckLoss ?? .nan, format: .fixed(precision: 2)) : \
             \(issue?.title ?? "bien", privacy: .public)
             """)
-        let shouldAlert = watch.record(issue, at: Date())
         status = issue.map(Status.bad) ?? .good(Date())
-        if shouldAlert, let issue {
+        if let issue {
             log.notice("alerte : \(issue.title, privacy: .public)")
             alert.show(title: issue.title, message: issue.advice)
         }
@@ -159,10 +161,9 @@ public final class PostureTool: NSObject {
     private func calibrate() {
         guard let device = selectedCamera() else {
             status = .noCamera
-            return schedule(after: SlouchWatch.normalDelay)
+            return schedule(after: Self.retryDelay)
         }
         timer?.invalidate()
-        watch.reset()
         status = .calibrating
         alert.show(title: "Tiens-toi bien droit", message: "Regarde l'écran, ta posture est enregistrée dans 4 s.", duration: 4)
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.recordBaseline(device) }
@@ -180,13 +181,13 @@ public final class PostureTool: NSObject {
                   let data = try? JSONEncoder().encode(baseline) else {
                 self.alert.show(title: "Je ne te vois pas", message: "Place ton visage devant la caméra : je réessaie dans 30 s.")
                 self.status = .absent
-                return self.schedule(after: SlouchWatch.normalDelay)
+                return self.schedule(after: Self.retryDelay)
             }
             self.defaults.set(data, forKey: self.baselineKey(device))
             log.notice("posture de référence enregistrée, épaules \(baseline.neck == nil ? "hors champ" : "visibles", privacy: .public)")
             self.alert.show(title: "Posture enregistrée", message: "Je te préviens quand tu t'en éloignes.", duration: 4)
             self.status = .good(Date())
-            self.schedule(after: self.watch.nextDelay)
+            self.schedule(after: self.delay)
         }
     }
 
@@ -235,7 +236,7 @@ public final class PostureTool: NSObject {
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
                 NSWorkspace.shared.open(url)
             }
-            schedule(after: SlouchWatch.normalDelay)
+            schedule(after: Self.retryDelay)
         }
     }
 
@@ -267,7 +268,7 @@ public final class PostureTool: NSObject {
         for delay in Self.delays {
             let entry = item(delay.title, #selector(delayChosen(_:)))
             entry.representedObject = delay.seconds
-            entry.state = delay.seconds == watch.delay ? .on : .off
+            entry.state = delay.seconds == self.delay ? .on : .off
             frequencies.addItem(entry)
         }
         frequency.submenu = frequencies
@@ -306,9 +307,9 @@ public final class PostureTool: NSObject {
     @objc private func delayChosen(_ sender: NSMenuItem) {
         guard let delay = sender.representedObject as? TimeInterval else { return }
         defaults.set(delay, forKey: "delay")
-        watch.delay = delay
+        self.delay = delay
         // Une capture ou un enregistrement en cours programme lui-même la suite.
-        if !camera.isCapturing, status != .calibrating { schedule(after: watch.nextDelay) }
+        if !camera.isCapturing, status != .calibrating { schedule(after: delay) }
     }
 
     @objc private func cameraChosen(_ sender: NSMenuItem) {
@@ -319,7 +320,6 @@ public final class PostureTool: NSObject {
     /// Vérifie tout de suite avec la nouvelle caméra, et y enregistre la posture si c'est la première fois.
     public func cameraChanged() {
         guard enabled, status != .calibrating else { return }
-        watch.reset()
         status = .waiting
         schedule(after: 1)
     }
