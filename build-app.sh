@@ -28,6 +28,7 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSUIElement</key><true/>
 <key>NSCameraUsageDescription</key><string>Posture regarde ta position devant l'écran quelques secondes par minute. Aucune image n'est gardée.</string>
+<key>NSMotionUsageDescription</key><string>Posture lit l'inclinaison de ta tête avec les AirPods, si tu choisis ce mode. Rien n'est gardé.</string>
 <key>LSMinimumSystemVersion</key><string>14.4</string>
 </dict></plist>
 PLIST

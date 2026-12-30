@@ -1,6 +1,7 @@
 // Posture : prévient quand on s'affaisse devant l'écran. La caméra s'allume une à deux secondes
 // toutes les 30 s (réglable), Vision lit la place du visage et des épaules sur le Mac, et l'outil compare à
-// une posture de référence enregistrée une fois. Aucune image n'est gardée.
+// une posture de référence enregistrée une fois. Aucune image n'est gardée. Au choix, les capteurs
+// des AirPods remplacent la caméra quand ils sont portés.
 // Le module sert l'app autonome et l'app Tray, qui regroupe les outils sous une seule icône.
 import AppKit
 import AVFoundation
@@ -21,6 +22,10 @@ public final class PostureTool: NSObject {
         (120, "Toutes les 2 minutes"), (300, "Toutes les 5 minutes"),
     ]
 
+    private enum Source: String {
+        case camera, headphones
+    }
+
     private enum Status: Equatable {
         case waiting, calibrating, good(Date), bad(Issue), absent, paused(String), noCamera, denied
     }
@@ -31,6 +36,7 @@ public final class PostureTool: NSObject {
     /// plus son propre choix : deux réglages de caméra dans un même menu se confondent.
     public var hostCameraID: (() -> String?)?
     private let camera = SnapshotCamera()
+    private let headphones = HeadphoneMotion()
     private let alert = AlertPanel()
     /// La fréquence réglée dans le menu.
     private var delay = PostureTool.retryDelay
@@ -44,6 +50,14 @@ public final class PostureTool: NSObject {
         get { defaults.bool(forKey: "enabled") }
         set { defaults.set(newValue, forKey: "enabled") }
     }
+
+    /// La source choisie. Avec les AirPods, la caméra prend le relais quand ils ne sont pas portés.
+    private var source: Source {
+        get { defaults.string(forKey: "source").flatMap(Source.init) ?? .camera }
+        set { defaults.set(newValue.rawValue, forKey: "source") }
+    }
+    /// Celle qui a servi à la dernière vérification.
+    private var lastSource = Source.camera
 
     /// Vrai quand la dernière vérification a vu une mauvaise posture.
     public var slouching: Bool {
@@ -78,13 +92,19 @@ public final class PostureTool: NSObject {
         return switch status {
         case .waiting: "Première vérification…"
         case .calibrating: "Enregistrement de ta posture…"
-        case .good(let date): "Bien droit à \(date.formatted(date: .omitted, time: .shortened))"
-        case .bad(let issue): issue.title
+        case .good(let date): "Bien droit à \(date.formatted(date: .omitted, time: .shortened))" + sourceSuffix
+        case .bad(let issue): issue.title + sourceSuffix
         case .absent: "Personne devant la caméra"
         case .paused(let reason): "En pause : \(reason)"
         case .noCamera: "Aucune caméra disponible"
         case .denied: "Pas d'accès à la caméra"
         }
+    }
+
+    /// En mode AirPods, dit laquelle des deux sources a répondu.
+    private var sourceSuffix: String {
+        guard source == .headphones else { return "" }
+        return lastSource == .headphones ? " (AirPods)" : " (caméra)"
     }
 
     // MARK: - Vérification
@@ -101,7 +121,24 @@ public final class PostureTool: NSObject {
     }
 
     private func check() {
-        guard enabled, !camera.isCapturing, status != .calibrating else { return }
+        guard enabled, !camera.isCapturing, !headphones.isCapturing, status != .calibrating else { return }
+        guard source == .headphones else { return checkCamera() }
+        if let reason = pauseReason(selectedCamera()) {
+            status = .paused(reason)
+            return schedule(after: Self.retryDelay)
+        }
+        headphones.capture { [weak self] tilt in
+            guard let self, self.enabled, self.status != .calibrating else { return }
+            guard let tilt else { return self.checkCamera() }
+            guard let baseline: HeadTilt = self.saved(self.headphonesKey) else { return self.calibrate() }
+            self.lastSource = .headphones
+            log.notice("AirPods, tête \(tilt.pitch - baseline.pitch, format: .fixed(precision: 1))° : \(tilt.issue(from: baseline)?.title ?? "bien", privacy: .public)")
+            self.report(tilt.issue(from: baseline))
+            self.schedule(after: self.delay)
+        }
+    }
+
+    private func checkCamera() {
         guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
             status = .denied
             return schedule(after: Self.retryDelay)
@@ -114,7 +151,7 @@ public final class PostureTool: NSObject {
             status = .paused(reason)
             return schedule(after: Self.retryDelay)
         }
-        guard let baseline = baseline(for: device) else { return calibrate() }
+        guard let baseline: Reading = saved(baselineKey(device)) else { return calibrate() }
 
         camera.capture(device, frames: Self.frames) { [weak self] readings in
             guard let self, self.enabled, self.status != .calibrating else { return }
@@ -128,13 +165,18 @@ public final class PostureTool: NSObject {
             status = .absent
             return
         }
+        lastSource = .camera
         let deviation = Deviation(reading, from: baseline), issue = deviation.issue
-        log.info("""
+        log.notice("""
             taille \(deviation.growth, format: .fixed(precision: 2)), \
             descente \(deviation.drop, format: .fixed(precision: 2)), \
             cou \(deviation.neckLoss ?? .nan, format: .fixed(precision: 2)) : \
             \(issue?.title ?? "bien", privacy: .public)
             """)
+        report(issue)
+    }
+
+    private func report(_ issue: Issue?) {
         status = issue.map(Status.bad) ?? .good(Date())
         if let issue {
             log.notice("alerte : \(issue.title, privacy: .public)")
@@ -142,13 +184,13 @@ public final class PostureTool: NSObject {
         }
     }
 
-    private func pauseReason(_ device: AVCaptureDevice) -> String? {
+    private func pauseReason(_ device: AVCaptureDevice?) -> String? {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
         if session?["CGSSessionScreenIsLocked"] as? Bool == true || CGDisplayIsAsleep(CGMainDisplayID()) != 0 {
             return "écran verrouillé ou éteint"
         }
         // Une visio, ou Mirror : la caméra n'est pas à nous, et une alerte y gênerait.
-        if CameraUsage.isRunning(device) { return "caméra déjà utilisée" }
+        if let device, CameraUsage.isRunning(device) { return "caméra déjà utilisée" }
         let anyInput = CGEventType(rawValue: ~0)!
         if CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput) > Self.idleLimit {
             return "clavier et souris inactifs"
@@ -159,43 +201,65 @@ public final class PostureTool: NSObject {
     // MARK: - Posture de référence
 
     private func calibrate() {
+        timer?.invalidate()
+        status = .calibrating
+        alert.show(title: "Tiens-toi bien droit", message: "Regarde l'écran, ta posture est enregistrée dans 4 s.", duration: 4)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.recordBaseline() }
+    }
+
+    private func recordBaseline() {
+        guard enabled else { return }
+        guard !camera.isCapturing, !headphones.isCapturing else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.recordBaseline() }
+            return
+        }
+        guard source == .headphones else { return recordCameraBaseline() }
+        headphones.capture { [weak self] tilt in
+            guard let self, self.enabled else { return }
+            guard let tilt else { return self.recordCameraBaseline() }
+            self.lastSource = .headphones
+            self.save(tilt, self.headphonesKey)
+            log.notice("posture de référence enregistrée avec les AirPods, tête à \(tilt.pitch, format: .fixed(precision: 1))°")
+            self.confirmBaseline()
+        }
+    }
+
+    private func recordCameraBaseline() {
         guard let device = selectedCamera() else {
             status = .noCamera
             return schedule(after: Self.retryDelay)
         }
-        timer?.invalidate()
-        status = .calibrating
-        alert.show(title: "Tiens-toi bien droit", message: "Regarde l'écran, ta posture est enregistrée dans 4 s.", duration: 4)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.recordBaseline(device) }
-    }
-
-    private func recordBaseline(_ device: AVCaptureDevice) {
-        guard enabled else { return }
-        guard !camera.isCapturing else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.recordBaseline(device) }
-            return
-        }
         camera.capture(device, frames: Self.calibrationFrames) { [weak self] readings in
             guard let self, self.enabled else { return }
-            guard readings.count * 2 >= Self.calibrationFrames, let baseline = Reading.median(readings),
-                  let data = try? JSONEncoder().encode(baseline) else {
+            guard readings.count * 2 >= Self.calibrationFrames, let baseline = Reading.median(readings) else {
                 self.alert.show(title: "Je ne te vois pas", message: "Place ton visage devant la caméra : je réessaie dans 30 s.")
                 self.status = .absent
                 return self.schedule(after: Self.retryDelay)
             }
-            self.defaults.set(data, forKey: self.baselineKey(device))
+            self.lastSource = .camera
+            self.save(baseline, self.baselineKey(device))
             log.notice("posture de référence enregistrée, épaules \(baseline.neck == nil ? "hors champ" : "visibles", privacy: .public)")
-            self.alert.show(title: "Posture enregistrée", message: "Je te préviens quand tu t'en éloignes.", duration: 4)
-            self.status = .good(Date())
-            self.schedule(after: self.delay)
+            self.confirmBaseline()
         }
+    }
+
+    private func confirmBaseline() {
+        alert.show(title: "Posture enregistrée", message: "Je te préviens quand tu t'en éloignes.", duration: 4)
+        status = .good(Date())
+        schedule(after: delay)
     }
 
     /// Une référence par caméra : celle de l'écran externe ne voit pas la même chose.
     private func baselineKey(_ device: AVCaptureDevice) -> String { "baseline.\(device.uniqueID)" }
 
-    private func baseline(for device: AVCaptureDevice) -> Reading? {
-        defaults.data(forKey: baselineKey(device)).flatMap { try? JSONDecoder().decode(Reading.self, from: $0) }
+    private var headphonesKey: String { "headphones.\(HeadphoneMotion.wornID)" }
+
+    private func saved<T: Decodable>(_ key: String) -> T? {
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+    }
+
+    private func save<T: Encodable>(_ baseline: T, _ key: String) {
+        defaults.set(try? JSONEncoder().encode(baseline), forKey: key)
     }
 
     // MARK: - Caméra
@@ -255,12 +319,23 @@ public final class PostureTool: NSObject {
         return [toggle] + settingsItems()
     }
 
-    /// La posture de référence, la fréquence, et le choix de la caméra dès qu'il y en a plusieurs, sauf si l'app
-    /// hôte s'en charge.
+    /// La posture de référence, la source, la fréquence, et le choix de la caméra dès qu'il y en a
+    /// plusieurs, sauf si l'app hôte s'en charge.
     public func settingsItems() -> [NSMenuItem] {
         let reference = item("Réenregistrer ma bonne posture", #selector(calibrateClicked))
         reference.image = NSImage(systemSymbolName: "figure.seated.side.right", accessibilityDescription: nil)
         reference.isHidden = !enabled
+        let sources = NSMenuItem(title: "Surveiller avec", action: nil, keyEquivalent: "")
+        sources.image = NSImage(systemSymbolName: "airpodspro", accessibilityDescription: nil)
+        sources.isHidden = !enabled
+        let choices = NSMenu()
+        for (choice, title) in [(Source.camera, "La caméra"), (.headphones, "Les AirPods, ou la caméra sans eux")] {
+            let entry = item(title, #selector(sourceChosen(_:)))
+            entry.representedObject = choice.rawValue
+            entry.state = choice == source ? .on : .off
+            choices.addItem(entry)
+        }
+        sources.submenu = choices
         let frequency = NSMenuItem(title: "Fréquence de vérification", action: nil, keyEquivalent: "")
         frequency.image = NSImage(systemSymbolName: "timer", accessibilityDescription: nil)
         frequency.isHidden = !enabled
@@ -272,7 +347,7 @@ public final class PostureTool: NSObject {
             frequencies.addItem(entry)
         }
         frequency.submenu = frequencies
-        var items = [reference, frequency]
+        var items = [reference, sources, frequency]
         let all = cameras()
         if hostCameraID == nil, all.count > 1 {
             let current = selectedCamera()?.uniqueID
@@ -309,7 +384,19 @@ public final class PostureTool: NSObject {
         defaults.set(delay, forKey: "delay")
         self.delay = delay
         // Une capture ou un enregistrement en cours programme lui-même la suite.
-        if !camera.isCapturing, status != .calibrating { schedule(after: delay) }
+        if !camera.isCapturing, !headphones.isCapturing, status != .calibrating { schedule(after: delay) }
+    }
+
+    @objc private func sourceChosen(_ sender: NSMenuItem) {
+        guard let choice = (sender.representedObject as? String).flatMap(Source.init) else { return }
+        source = choice
+        if choice == .headphones, HeadphoneMotion.denied,
+           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Motion") {
+            NSWorkspace.shared.open(url)
+        }
+        guard enabled, status != .calibrating else { return }
+        status = .waiting
+        schedule(after: 1)
     }
 
     @objc private func cameraChosen(_ sender: NSMenuItem) {

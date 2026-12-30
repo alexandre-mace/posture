@@ -25,6 +25,13 @@ final class JudgementTests: XCTestCase {
         XCTAssertNil(issue(Reading(faceY: 0.6, faceHeight: 0.3, neck: nil)))
     }
 
+    func testAHeadTiltedDownIsNamed() {
+        let straight = HeadTilt(pitch: -5)
+        XCTAssertNil(HeadTilt(pitch: -15).issue(from: straight))
+        XCTAssertNil(HeadTilt(pitch: 25).issue(from: straight))
+        XCTAssertEqual(HeadTilt(pitch: -25).issue(from: straight), .headDown)
+    }
+
     func testTheMedianIgnoresOneBadFrame() {
         let bad = Reading(faceY: 0.1, faceHeight: 0.9, neck: nil)
         XCTAssertEqual(Reading.median([baseline, bad, baseline]), baseline)

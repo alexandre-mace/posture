@@ -25,13 +25,14 @@ struct Reading: Codable, Equatable {
 }
 
 enum Issue: Equatable {
-    case tooClose, headLow, neckShort
+    case tooClose, headLow, neckShort, headDown
 
     var title: String {
         switch self {
         case .tooClose: "Trop près de l'écran"
         case .headLow: "Tu t'affaisses"
         case .neckShort: "Tête rentrée dans les épaules"
+        case .headDown: "Tête penchée en avant"
         }
     }
 
@@ -40,6 +41,7 @@ enum Issue: Equatable {
         case .tooClose: "Recule-toi, le dos contre le dossier."
         case .headLow: "Redresse-toi, la tête haute."
         case .neckShort: "Relâche les épaules et grandis-toi."
+        case .headDown: "Redresse-toi, le regard droit devant."
         }
     }
 }
@@ -70,4 +72,13 @@ struct Deviation {
         if let neckLoss, neckLoss > 0.25 { return .neckShort }
         return nil
     }
+}
+
+/// Ce que les AirPods sentent de la posture : l'inclinaison de la tête, en degrés, positive vers le
+/// haut. Ils ne voient ni la distance à l'écran, ni un dos affaissé quand la tête reste droite.
+struct HeadTilt: Codable, Equatable {
+    var pitch: Double
+
+    /// Le seuil est un point de départ, à régler avec les écarts du journal.
+    func issue(from baseline: HeadTilt) -> Issue? { baseline.pitch - pitch > 15 ? .headDown : nil }
 }
