@@ -79,17 +79,15 @@ struct SlouchWatch {
     static let normalDelay: TimeInterval = 30
     static let confirmDelay: TimeInterval = 5
     static let confirmations = 3
-    /// Délai avant de répéter l'alerte tant que la posture reste mauvaise, et délai minimal quand
-    /// elle s'est redressée entre-temps.
-    static let repeatDelay: TimeInterval = 300
-    static let relapseDelay: TimeInterval = 60
+    /// Délai minimal entre deux alertes, que la posture soit restée mauvaise ou redressée entre-temps.
+    /// À 5 min, le bandeau de 6 s passait inaperçu.
+    static let repeatDelay: TimeInterval = 60
 
     /// La fréquence réglée dans le menu.
     var delay = normalDelay
     private(set) var slouching = false
     private var streak = 0
     private var lastAlert: Date?
-    private var recovered = true
 
     /// Enregistre une mesure et dit s'il faut alerter maintenant.
     mutating func record(_ issue: Issue?, at now: Date) -> Bool {
@@ -100,17 +98,14 @@ struct SlouchWatch {
         streak += 1
         guard streak >= Self.confirmations else { return false }
         slouching = true
-        let wait = recovered ? Self.relapseDelay : Self.repeatDelay
-        if let lastAlert, now.timeIntervalSince(lastAlert) < wait { return false }
+        if let lastAlert, now.timeIntervalSince(lastAlert) < Self.repeatDelay { return false }
         lastAlert = now
-        recovered = false
         return true
     }
 
     mutating func reset() {
         streak = 0
         slouching = false
-        recovered = true
     }
 
     var nextDelay: TimeInterval {

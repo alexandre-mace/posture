@@ -134,7 +134,10 @@ public final class PostureTool: NSObject {
             """)
         let shouldAlert = watch.record(issue, at: Date())
         status = issue.map(Status.bad) ?? .good(Date())
-        if shouldAlert, let issue { alert.show(title: issue.title, message: issue.advice) }
+        if shouldAlert, let issue {
+            log.notice("alerte : \(issue.title, privacy: .public)")
+            alert.show(title: issue.title, message: issue.advice)
+        }
     }
 
     private func pauseReason(_ device: AVCaptureDevice) -> String? {

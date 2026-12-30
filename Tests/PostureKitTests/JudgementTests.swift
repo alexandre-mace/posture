@@ -66,8 +66,8 @@ final class JudgementTests: XCTestCase {
     func testAnAlertIsRepeatedOnlyAfterItsDelay() {
         var watch = SlouchWatch()
         for _ in 0..<3 { _ = watch.record(.headLow, at: start) }
-        XCTAssertFalse(watch.record(.headLow, at: start + 299))
-        XCTAssertTrue(watch.record(.headLow, at: start + 300))
+        XCTAssertFalse(watch.record(.headLow, at: start + 59))
+        XCTAssertTrue(watch.record(.headLow, at: start + 60))
     }
 
     func testARelapseAlertsSoonerButNotAtOnce() {
