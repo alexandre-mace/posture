@@ -1,5 +1,5 @@
 // Posture : prévient quand on s'affaisse devant l'écran. La caméra s'allume une à deux secondes
-// toutes les 30 s, Vision lit la place du visage et des épaules sur le Mac, et l'outil compare à
+// toutes les 30 s (réglable), Vision lit la place du visage et des épaules sur le Mac, et l'outil compare à
 // une posture de référence enregistrée une fois. Aucune image n'est gardée.
 // Le module sert l'app autonome et l'app Tray, qui regroupe les outils sous une seule icône.
 import AppKit
@@ -14,6 +14,10 @@ public final class PostureTool: NSObject {
     private static let idleLimit: TimeInterval = 180
     private static let frames = 5
     private static let calibrationFrames = 15
+    private static let delays: [(seconds: TimeInterval, title: String)] = [
+        (15, "Toutes les 15 secondes"), (30, "Toutes les 30 secondes"), (60, "Toutes les minutes"),
+        (120, "Toutes les 2 minutes"), (300, "Toutes les 5 minutes"),
+    ]
 
     private enum Status: Equatable {
         case waiting, calibrating, good(Date), bad(Issue), absent, paused(String), noCamera, denied
@@ -41,7 +45,11 @@ public final class PostureTool: NSObject {
     /// Vrai quand la mauvaise posture est confirmée.
     public var slouching: Bool { enabled && watch.slouching }
 
-    public override init() { super.init() }
+    public override init() {
+        super.init()
+        let saved = defaults.double(forKey: "delay")
+        if Self.delays.contains(where: { $0.seconds == saved }) { watch.delay = saved }
+    }
 
     public func start() {
         if enabled { schedule(after: 2) }
@@ -175,7 +183,7 @@ public final class PostureTool: NSObject {
             log.notice("posture de référence enregistrée, épaules \(baseline.neck == nil ? "hors champ" : "visibles", privacy: .public)")
             self.alert.show(title: "Posture enregistrée", message: "Je te préviens quand tu t'en éloignes.", duration: 4)
             self.status = .good(Date())
-            self.schedule(after: SlouchWatch.normalDelay)
+            self.schedule(after: self.watch.nextDelay)
         }
     }
 
@@ -243,13 +251,24 @@ public final class PostureTool: NSObject {
         return [toggle] + settingsItems()
     }
 
-    /// La posture de référence, et le choix de la caméra dès qu'il y en a plusieurs, sauf si l'app
+    /// La posture de référence, la fréquence, et le choix de la caméra dès qu'il y en a plusieurs, sauf si l'app
     /// hôte s'en charge.
     public func settingsItems() -> [NSMenuItem] {
         let reference = item("Réenregistrer ma bonne posture", #selector(calibrateClicked))
         reference.image = NSImage(systemSymbolName: "figure.seated.side.right", accessibilityDescription: nil)
         reference.isHidden = !enabled
-        var items = [reference]
+        let frequency = NSMenuItem(title: "Fréquence de vérification", action: nil, keyEquivalent: "")
+        frequency.image = NSImage(systemSymbolName: "timer", accessibilityDescription: nil)
+        frequency.isHidden = !enabled
+        let frequencies = NSMenu()
+        for delay in Self.delays {
+            let entry = item(delay.title, #selector(delayChosen(_:)))
+            entry.representedObject = delay.seconds
+            entry.state = delay.seconds == watch.delay ? .on : .off
+            frequencies.addItem(entry)
+        }
+        frequency.submenu = frequencies
+        var items = [reference, frequency]
         let all = cameras()
         if hostCameraID == nil, all.count > 1 {
             let current = selectedCamera()?.uniqueID
@@ -279,6 +298,14 @@ public final class PostureTool: NSObject {
     @objc private func calibrateClicked() {
         guard enabled, status != .calibrating else { return }
         requestAccess { [weak self] in self?.calibrate() }
+    }
+
+    @objc private func delayChosen(_ sender: NSMenuItem) {
+        guard let delay = sender.representedObject as? TimeInterval else { return }
+        defaults.set(delay, forKey: "delay")
+        watch.delay = delay
+        // Une capture ou un enregistrement en cours programme lui-même la suite.
+        if !camera.isCapturing, status != .calibrating { schedule(after: watch.nextDelay) }
     }
 
     @objc private func cameraChosen(_ sender: NSMenuItem) {

@@ -84,6 +84,8 @@ struct SlouchWatch {
     static let repeatDelay: TimeInterval = 300
     static let relapseDelay: TimeInterval = 60
 
+    /// La fréquence réglée dans le menu.
+    var delay = normalDelay
     private(set) var slouching = false
     private var streak = 0
     private var lastAlert: Date?
@@ -111,5 +113,9 @@ struct SlouchWatch {
         recovered = true
     }
 
-    var nextDelay: TimeInterval { streak > 0 && !slouching ? Self.confirmDelay : Self.normalDelay }
+    var nextDelay: TimeInterval {
+        // Affaissé, une fréquence lente laisserait l'alerte affichée bien après s'être redressé.
+        if slouching { return min(delay, Self.normalDelay) }
+        return streak > 0 ? Self.confirmDelay : delay
+    }
 }

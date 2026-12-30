@@ -51,6 +51,18 @@ final class JudgementTests: XCTestCase {
         XCTAssertEqual(watch.nextDelay, SlouchWatch.normalDelay)
     }
 
+    func testTheChosenDelayAppliesExceptWhileSlouching() {
+        var watch = SlouchWatch()
+        watch.delay = 300
+        XCTAssertEqual(watch.nextDelay, 300)
+        _ = watch.record(.headLow, at: start)
+        XCTAssertEqual(watch.nextDelay, SlouchWatch.confirmDelay)
+        for _ in 0..<2 { _ = watch.record(.headLow, at: start) }
+        XCTAssertEqual(watch.nextDelay, SlouchWatch.normalDelay)
+        _ = watch.record(nil, at: start)
+        XCTAssertEqual(watch.nextDelay, 300)
+    }
+
     func testAnAlertIsRepeatedOnlyAfterItsDelay() {
         var watch = SlouchWatch()
         for _ in 0..<3 { _ = watch.record(.headLow, at: start) }
