@@ -72,6 +72,12 @@ public final class PostureTool: NSObject {
         return false
     }
 
+    /// Une posture à corriger, ou une caméra à autoriser.
+    public var needsAttention: Bool {
+        if case .denied = status { return enabled }
+        return slouching
+    }
+
     public override init() {
         super.init()
         let saved = defaults.double(forKey: "delay")
